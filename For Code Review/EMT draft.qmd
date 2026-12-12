@@ -10,7 +10,6 @@ First, we read the RNA-seq data which is not a .csv so we had to use a new
 read function read.delim().
 
 ```{r}
-#| label: load-expression
 
 expr <- read.delim("data/GSE209998_AUR_129_UQN.txt",
                        check.names = FALSE, stringsAsFactors = FALSE)
