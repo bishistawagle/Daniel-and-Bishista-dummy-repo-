@@ -178,13 +178,6 @@ meta$Stemness <- stem_res$TotalScore
 summary(meta[, c("EMT", "Stemness")])
 ```
 
-```{r}
-cor(meta$EMT,      log2(expr["VIM",   meta$sample_id] + 1), method = "spearman")
-cor(meta$Stemness, log2(expr["MKI67", meta$sample_id] + 1), method = "spearman")
-```
-
-### Step 13: Build the paired table for EMT
-
 Some patients have several metastases, and two patients have two primaries. 
 To give each patient equal weight, we average within patient, so each patient 
 ends up with one primary value and one metastasis value:
@@ -210,7 +203,8 @@ head(emt_pairs)
 ```
 
 ```{r}
-emt_pairs <- emt_pairs %>% mutate(diff = Metastasis - Primary)   # positive = went up in the metastasis
+emt_pairs <- emt_pairs %>% 
+  mutate(diff = Metastasis - Primary) 
 
 emt_pairs %>% summarise(n = n(),
                         median_diff = median(diff),
@@ -224,7 +218,7 @@ wilcox.test(emt_pairs$Metastasis, emt_pairs$Primary, paired = TRUE)
 ```{r}
 emt_long <- emt_pairs %>%
   pivot_longer(c(Primary, Metastasis), names_to = "tissue", values_to = "score") %>%
-  mutate(tissue = factor(tissue, levels = c("Primary", "Metastasis")))   # sets the left-to-right order
+  mutate(tissue = factor(tissue, levels = c("Primary", "Metastasis")))  
 
 ggplot(emt_long, aes(x = tissue, y = score)) +
   geom_line(aes(group = patient), colour = "grey70") +    # one gray line per patient
@@ -233,27 +227,7 @@ ggplot(emt_long, aes(x = tissue, y = score)) +
   theme_bw()
 ```
 
-## **EMT scores are lower in metastases, and consistently so:**
-
-- Of 39 patients, **only 8 went up**, and the median change was **-0.033**.
-
-- The paired Wilcoxon test gives **p = 7.5 × 10e6**
-
-- The plot shows the same thing. Most gray lines slope down, and only a few patients go up.
-
-This is the all-metastases test for EMT, which is your main hypothesis for this signature, so the p-value needs no multiple-testing correction.
-
-**What this does and doesn't mean:**
-
-- It does not show tumor cells became *less* mesenchymal. This signature (M-sig) is full of collagen and extracellular-matrix genes, and bulk RNA-seq mixes tumor cells with stromal cells like fibroblasts. The AURORA paper reports lower fibroblast and endothelial signatures in luminal metastases, so one possible explanation is simply less stroma in metastases.
-
-- The tissue a metastasis grows in can also shift the ranks (for example liver or brain samples contain a lot of non-breast tissue).
-
-- Both are explanations to test, not conclusions. Your by-site and by-number-of-metastases plots, and later subtype if you want it, are how you start separating them.
-
-- My H2 in the proposal said EMT would change less consistently than stemness. We'll see after stemness. It's fine if the data disagree with a hypothesis, and you'd say so in your write-up.
-
-## 
+# EMT scores are lower in metastases, and consistently so:
 
 ```{r}
 # Build one primary value and one metastasis value per patient for a chosen score column.
