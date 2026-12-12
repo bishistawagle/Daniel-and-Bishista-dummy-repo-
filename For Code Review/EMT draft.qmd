@@ -1,0 +1,556 @@
+---
+title: "EMT and stemness programs in primary vs. metastatic breast tumors (AURORA)"
+---
+
+We currently have our code as a quarto document. 
+We will transfer the code to scripts and create functions that will live 
+separately in the GitHub Repo.
+
+First, we read the RNA-seq data which is not a .csv so we had to use a new 
+read function read.delim().
+
+```{r}
+#| label: load-expression
+
+expr <- read.delim("data/GSE209998_AUR_129_UQN.txt",
+                       check.names = FALSE, stringsAsFactors = FALSE)
+dim(expr)
+expr[1:3, 1:3]
+```
+
+We now have a data frame with each row as a gene and each column as a metastasis
+event for the same or different patient. The numbers in each cell is the expression 
+of that gene in each metastasis.
+Here, we extract all the gene names and see which ones are duplicated.
+As you will see later, we compare the gene names to different 'signature' dataset,
+therefore, removing these duplicates is necessary.
+
+```{r}
+genes <- expr[ ,1]             
+genes[duplicated(genes)]       
+
+expr <- expr[!genes %in% genes[duplicated(genes)], ]   
+
+rownames(expr) <- expr[ ,1]                             
+
+expr <- as.matrix(expr[, -1])                           
+
+dim(expr)
+```
+
+Since each columns has a defined naming structure that includes the 'metadata' 
+which is things like patient code and also whether the variable corresponds to a 
+tumor or a metastasis, we separate the hyphenated names and create a metadata 
+dataframe that includes patients as rows and these metadata as separate columns 
+since they have meaningful information as well.
+
+```{r}
+library(tidyverse)
+
+ids   <- colnames(expr)
+parts <- str_split(ids, "-", simplify = TRUE) 
+parts[1:3, 1:4]
+
+meta <- tibble(
+  sample_id = ids,
+  patient   = parts[, 2],
+  code      = str_remove(parts[, 3], "\\d+")
+)
+
+count(meta, code)
+
+n_distinct(meta$patient)
+```
+
+Here, we make the coding more understandable and include only those patients who
+have a tumor or a metastasis.
+
+```{r}
+meta <- meta %>%
+  mutate(tissue = case_when(code == "TTP" ~ "Primary",
+                            code == "TTM" ~ "Metastasis",
+                            code == "NT"  ~ "Normal"))
+
+count(meta, tissue)
+
+meta <- filter(meta, tissue != "Normal")
+expr <- expr[, meta$sample_id]     
+
+dim(expr)
+nrow(meta)
+```
+
+```{r}
+meta <- meta %>%
+  group_by(patient) %>%                                
+  mutate(n_mets = sum(tissue == "Metastasis")) %>%     
+  ungroup()                                           
+
+meta %>% 
+  distinct(patient, n_mets) %>% 
+  count(n_mets)
+```
+
+```{r}
+meta <- meta %>%
+  mutate(n_mets_bin = case_when(
+    n_mets == 0 ~ "0 metastases",
+    n_mets == 1 ~ "1 metastasis",
+    n_mets >= 2 ~ "2+ metastases"
+  ))
+
+count(meta, n_mets_bin)
+```
+
+Read the signature gene list for EMT and stemness. The genes are simply lines
+in a text file. Therefore, we use readLines() to read each line and store it
+as a character vector. These are genes that correspond to EMT and Stemness
+characteristics.
+
+```{r}
+emt_genes  <- trimws(readLines("data/EMT_mesenchymal_geneset.txt", warn = FALSE))
+stem_genes <- trimws(readLines("data/EMT_stemnes_geneset.txt", warn = FALSE))
+
+length(emt_genes)    
+length(stem_genes)   
+```
+
+```{r}
+setdiff(emt_genes,  rownames(expr))
+setdiff(stem_genes, rownames(expr))
+```
+
+These four genes have newer names in the signature files than in the expr matrix, 
+where they're called `CYR61`, `CTGF`, `EPRS` and `MARS`. 
+Therefore, we change the names.
+
+```{r}
+emt_genes <- case_when(
+  emt_genes == "CCN1"  ~ "CYR61",
+  emt_genes == "CCN2"  ~ "CTGF",
+  TRUE ~ emt_genes
+)
+
+stem_genes <- case_when(
+  stem_genes == "EPRS1" ~ "EPRS",
+  stem_genes == "MARS1" ~ "MARS",
+  TRUE ~ stem_genes
+)
+
+setdiff(emt_genes,  rownames(expr))
+setdiff(stem_genes, rownames(expr))
+```
+
+ We keep genes detected (above 0) in at least 70% of samples and ensure that
+ no signature gene was lost.
+
+```{r}
+keep   <- rowMeans(expr > 0) >= 0.7     
+expr_f <- expr[keep, ]
+
+c(before = nrow(expr), after = nrow(expr_f))
+setdiff(c(emt_genes, stem_genes), rownames(expr_f)) 
+```
+
+Now, we use the singscore package which helps us give an EMT score and a Stemness
+score to each sample.
+
+```{r}
+library(singscore)
+library(GSEABase)
+
+ranked <- rankGenes(expr_f)       # ranks genes within each sample
+dim(ranked)                       # same size as expr_f
+
+emt_set  <- GeneSet(emt_genes,  setName = "EMT")
+stem_set <- GeneSet(stem_genes, setName = "Stemness")
+
+emt_res  <- simpleScore(ranked, upSet = emt_set)
+stem_res <- simpleScore(ranked, upSet = stem_set)
+
+head(emt_res)
+```
+Add the scores to our metadata table.
+
+```{r}
+meta$EMT      <- emt_res$TotalScore
+meta$Stemness <- stem_res$TotalScore
+
+summary(meta[, c("EMT", "Stemness")])
+```
+
+```{r}
+cor(meta$EMT,      log2(expr["VIM",   meta$sample_id] + 1), method = "spearman")
+cor(meta$Stemness, log2(expr["MKI67", meta$sample_id] + 1), method = "spearman")
+```
+
+### Step 13: Build the paired table for EMT
+
+Some patients have several metastases, and two patients have two primaries. 
+To give each patient equal weight, we average within patient, so each patient 
+ends up with one primary value and one metastasis value:
+
+```{r}
+
+emt_primary <- meta %>%
+  filter(tissue == "Primary") %>%
+  group_by(patient) %>%
+  summarise(Primary = mean(EMT))
+
+emt_met <- meta %>%
+  filter(tissue == "Metastasis") %>%
+  group_by(patient) %>%
+  summarise(Metastasis = mean(EMT))
+
+emt_pairs <- inner_join(emt_primary, emt_met, by = "patient") 
+
+nrow(emt_pairs)     
+head(emt_pairs)
+
+
+```
+
+```{r}
+emt_pairs <- emt_pairs %>% mutate(diff = Metastasis - Primary)   # positive = went up in the metastasis
+
+emt_pairs %>% summarise(n = n(),
+                        median_diff = median(diff),
+                        n_up = sum(diff > 0))
+```
+
+```{r}
+wilcox.test(emt_pairs$Metastasis, emt_pairs$Primary, paired = TRUE)
+```
+
+```{r}
+emt_long <- emt_pairs %>%
+  pivot_longer(c(Primary, Metastasis), names_to = "tissue", values_to = "score") %>%
+  mutate(tissue = factor(tissue, levels = c("Primary", "Metastasis")))   # sets the left-to-right order
+
+ggplot(emt_long, aes(x = tissue, y = score)) +
+  geom_line(aes(group = patient), colour = "grey70") +    # one gray line per patient
+  geom_point(aes(colour = tissue), size = 2) +
+  labs(x = NULL, y = "EMT score (singscore)") +
+  theme_bw()
+```
+
+## **EMT scores are lower in metastases, and consistently so:**
+
+- Of 39 patients, **only 8 went up**, and the median change was **-0.033**.
+
+- The paired Wilcoxon test gives **p = 7.5 × 10e6**
+
+- The plot shows the same thing. Most gray lines slope down, and only a few patients go up.
+
+This is the all-metastases test for EMT, which is your main hypothesis for this signature, so the p-value needs no multiple-testing correction.
+
+**What this does and doesn't mean:**
+
+- It does not show tumor cells became *less* mesenchymal. This signature (M-sig) is full of collagen and extracellular-matrix genes, and bulk RNA-seq mixes tumor cells with stromal cells like fibroblasts. The AURORA paper reports lower fibroblast and endothelial signatures in luminal metastases, so one possible explanation is simply less stroma in metastases.
+
+- The tissue a metastasis grows in can also shift the ranks (for example liver or brain samples contain a lot of non-breast tissue).
+
+- Both are explanations to test, not conclusions. Your by-site and by-number-of-metastases plots, and later subtype if you want it, are how you start separating them.
+
+- My H2 in the proposal said EMT would change less consistently than stemness. We'll see after stemness. It's fine if the data disagree with a hypothesis, and you'd say so in your write-up.
+
+## 
+
+```{r}
+# Build one primary value and one metastasis value per patient for a chosen score column.
+make_pairs <- function(scores, signature) {
+  primary <- scores %>%
+    filter(tissue == "Primary") %>%
+    group_by(patient) %>%
+    summarise(Primary = mean(.data[[signature]]))
+  
+  mets <- scores %>%
+    filter(tissue == "Metastasis") %>%
+    group_by(patient) %>%
+    summarise(Metastasis = mean(.data[[signature]]))
+  
+  inner_join(primary, mets, by = "patient")      # keeps patients with both
+}
+
+# Paired dot plot: one gray line per patient. ylims fixes the y-axis range.
+paired_plot <- function(pairs, ylab, ylims) {
+  pairs %>%
+    pivot_longer(c(Primary, Metastasis), names_to = "tissue", values_to = "score") %>%
+    mutate(tissue = factor(tissue, levels = c("Primary", "Metastasis"))) %>%
+    ggplot(aes(x = tissue, y = score)) +
+    geom_line(aes(group = patient), colour = "grey70") +
+    geom_point(aes(colour = tissue), size = 2) +
+    coord_cartesian(ylim = ylims) +
+    labs(x = NULL, y = ylab) +
+    theme_bw() +
+    theme(legend.position = "none")
+}
+```
+
+**First, check that the function reproduces what you did by hand.** This is the "does it behave as intended" test:
+
+```{r}
+all.equal(
+  make_pairs(meta, "EMT"),
+  dplyr::select(emt_pairs, -diff)
+)
+# should print TRUE
+```
+
+```{r}
+stem_pairs <- make_pairs(meta, "Stemness")
+
+nrow(stem_pairs)                                   # 39
+stem_pairs %>% summarise(median_diff = median(Metastasis - Primary),
+                         n_up = sum(Metastasis > Primary))
+wilcox.test(stem_pairs$Metastasis, stem_pairs$Primary, paired = TRUE)
+
+ylims <- range(meta$Stemness) + c(-0.01, 0.01)
+paired_plot(stem_pairs, "Stemness score (singscore)", ylims)
+```
+
+## Both signatures now have a result, and they point in opposite directions:
+
+- **EMT:** lower in metastases (8 of 39 patients went up, p = 7.5 × 10⁻⁶).
+
+- **Stemness:** higher in metastases (**29 of 39** went up, median change +0.033, p = 0.0012).
+
+This supports your H1 (stemness rises in metastases) and fits the iScience paper's claim that the two programs can be uncoupled. One caution: the stemness signature is mostly cell-cycle genes, and AURORA reported higher proliferation in metastases. So "stemness is up" may largely mean "more dividing cells." That's worth saying in your write-up, and it doesn't make the result wrong. Also, `all.equal` returning `TRUE` means your function reproduces what you did by hand.
+
+### Step 17: Let the functions handle groups
+
+For the bin and site figures, each patient needs a metastasis value *within a group*. We add a `grouping` option to `make_pairs()` and one panel per group to the plot. Replace your two functions with these versions:\
+
+```{r}
+# Build one primary value and one metastasis value per patient.
+# grouping = "all" (one group), "bin" (1 vs 2+ metastases), or "site" (later).
+make_pairs <- function(scores, signature, grouping = c("all", "bin", "site")) {
+  grouping <- match.arg(grouping)               # errors if you type something else
+  d <- scores %>% mutate(score = .data[[signature]])
+  
+  primary <- d %>%
+    filter(tissue == "Primary") %>%
+    group_by(patient) %>%
+    summarise(Primary = mean(score))
+  
+  mets <- d %>%
+    filter(tissue == "Metastasis") %>%
+    mutate(group = switch(grouping,             # which column defines the groups?
+                          all  = "All metastases",
+                          bin  = n_mets_bin,
+                          site = site_group)) %>%
+    group_by(patient, group) %>%
+    summarise(Metastasis = mean(score), .groups = "drop")
+  
+  inner_join(primary, mets, by = "patient")     # keeps patients with both
+}
+
+# Paired dot plot, one panel per group. Panels share one y-axis (facet_wrap's default),
+# and ylims fixes the range so all figures for a signature match.
+paired_plot <- function(pairs, ylab, ylims) {
+  pairs %>%
+    pivot_longer(c(Primary, Metastasis), names_to = "tissue", values_to = "score") %>%
+    mutate(tissue = factor(tissue, levels = c("Primary", "Metastasis"))) %>%
+    ggplot(aes(x = tissue, y = score)) +
+    geom_line(aes(group = patient), colour = "grey70") +
+    geom_point(aes(colour = tissue), size = 2) +
+    facet_wrap(~ group, nrow = 1) +
+    coord_cartesian(ylim = ylims) +
+    labs(x = NULL, y = ylab) +
+    theme_bw() +
+    theme(legend.position = "none")
+}
+```
+
+```{r}
+all.equal(dplyr::select(make_pairs(meta, "EMT", "all"), patient, Primary, Metastasis),
+          dplyr::select(emt_pairs, patient, Primary, Metastasis))     # should print TRUE
+```
+
+```{r}
+ylims_emt <- range(meta$EMT) + c(-0.01, 0.01)
+
+emt_bin <- make_pairs(meta, "EMT", "bin")
+count(emt_bin, group)                           # how many patients in each group?
+
+paired_plot(emt_bin, "EMT score (singscore)", ylims_emt)
+```
+
+```{r}
+# Paired test within each group. Groups with fewer than min_pairs patients are not tested.
+test_paired <- function(pairs, min_pairs = 6) {
+  pairs %>%
+    group_by(group) %>%
+    summarise(
+      n_pairs     = n(),
+      median_diff = median(Metastasis - Primary),
+      n_up        = sum(Metastasis > Primary),
+      p_value     = if (n() < min_pairs) NA_real_
+      else wilcox.test(Metastasis, Primary, paired = TRUE)$p.value
+    )
+}
+
+test_paired(emt_bin)
+```
+
+```{r}
+vals <- bind_rows(make_pairs(meta, "EMT", "all"),
+                  make_pairs(meta, "EMT", "bin"))      # add "site" here later
+
+ylims_emt <- range(c(vals$Primary, vals$Metastasis)) + c(-0.01, 0.01)
+
+paired_plot(emt_bin, "EMT score (singscore)", ylims_emt)
+```
+
+```{r}
+ggplot(meta, aes(x = EMT, y = Stemness)) +
+  geom_smooth(method = "lm", formula = y ~ x, colour = "black", se = FALSE, linewidth = 0.5) +
+  geom_point(aes(colour = patient, shape = tissue), size = 2.5, alpha = 0.85) +
+  guides(colour = "none") +                    # ~53 patients: a color legend would be unreadable
+  labs(x = "EMT score (singscore)", y = "Stemness score (singscore)", shape = "Tissue") +
+  theme_bw()
+
+cor.test(meta$EMT, meta$Stemness, method = "spearman", exact = FALSE)
+```
+
+\
+EMT and stemness scores are essentially unrelated across samples: **Spearman ρ = -0.11, p = 0.23**. That's a weak negative trend, not statistically distinguishable from zero. The plot shows the same thing: a cloud with no clear direction.
+
+- **This doesn't match my hypothesis H3**, which predicted a weak-to-moderate *positive* correlation. It's fine for a result to contradict your hypothesis, and you can say so plainly in the write-up.
+
+- It is **consistent with the iScience paper's idea** that the two programs are separable, since high EMT doesn't predict high stemness here. The correlation treats all 123 samples as independent even though several come from the same patient, so call it descriptive.
+
+- A reasonable explanation for the lack of correlation is what we saw earlier: the EMT signature is stroma-heavy and goes down in metastases, while the stemness signature is proliferation-heavy and goes up. They respond to different things.
+
+```{r}
+library(readxl)
+
+supp_path <- "data/Supplementary_Table.2.xlsx"    # use your actual file name
+excel_sheets(supp_path)                    # lists the sheet names
+
+supp <- read_excel(supp_path, sheet = "2.AURORA study")    # change if the printed name differs
+dim(supp)
+```
+
+Now check that every one of your 123 samples has a match:
+
+```{r}
+meta <- meta %>%
+  mutate(short_barcode = str_extract(sample_id, "^AUR-[A-Z0-9]+-TT[PM]\\d+"))
+
+head(meta$short_barcode)
+setdiff(meta$short_barcode, supp$`Short barcode`)     # barcodes in meta but NOT in the sheet
+```
+
+```{r}
+supp_rna <- supp %>% filter(`RNA Seq FreezeSet 123` == "Sequenced")
+
+nrow(supp_rna)                                          # expect 123
+count(supp_rna, `Sample Type`)
+count(supp_rna, `Anatomic Site Simplified`, sort = TRUE)
+count(supp_rna, `Anatomic Site Groups`,     sort = TRUE)
+```
+
+```{r}
+site_lookup <- supp %>%
+  dplyr::select(short_barcode = `Short barcode`, site = `Anatomic Site Groups`)
+
+meta <- meta %>%
+  left_join(site_lookup, by = "short_barcode") %>%
+  mutate(site_group = if_else(tissue == "Primary", "Primary", site),   # primaries get their own label
+         site_group = fct_relevel(factor(site_group), "Primary"))      # Primary first in plots
+
+nrow(meta)                              # must still be 123
+sum(is.na(meta$site_group))             # must be 0
+count(meta, tissue, site_group)
+```
+
+it should not be 125, but 123. potential duplication error somewhere.
+
+```{r}
+site_lookup <- supp %>%
+  filter(`RNA Seq FreezeSet 123` == "Sequenced") %>%      # only samples that have RNA-seq
+  dplyr::select(short_barcode = `Short barcode`, site = `Anatomic Site Groups`) %>%
+  distinct()
+
+stopifnot(!anyDuplicated(site_lookup$short_barcode))      # stops with an error if any repeats remain
+
+meta <- meta %>%
+  dplyr::select(-any_of(c("site", "site_group"))) %>%            # remove the columns from the earlier join
+  distinct(sample_id, .keep_all = TRUE) %>%               # remove the 2 duplicated rows
+  left_join(site_lookup, by = "short_barcode") %>%
+  mutate(site_group = if_else(tissue == "Primary", "Primary", site),
+         site_group = fct_relevel(factor(site_group), "Primary"))
+
+stopifnot(nrow(meta) == 123, !anyNA(meta$site_group))     # error if the table is not 123 rows with no NA
+count(meta, tissue, site_group)
+```
+
+```{r}
+test_paired <- function(pairs, min_pairs = 6) {
+  pairs %>%
+    group_by(group) %>%
+    summarise(
+      n_pairs     = n(),
+      median_diff = median(Metastasis - Primary),
+      n_up        = sum(Metastasis > Primary),
+      p_value     = if (n() < min_pairs) NA_real_
+      else wilcox.test(Metastasis, Primary, paired = TRUE)$p.value
+    ) %>%
+    mutate(p_adj = p.adjust(p_value, method = "BH"))     # corrects across the groups in this table
+}
+```
+
+```{r}
+emt_site <- make_pairs(meta, "EMT", "site")
+count(emt_site, group)                  # patients per site
+test_paired(emt_site)
+
+# One shared y-axis for ALL EMT figures (all, bin, site):
+vals <- bind_rows(make_pairs(meta, "EMT", "all"),
+                  make_pairs(meta, "EMT", "bin"),
+                  emt_site)
+ylims_emt <- range(c(vals$Primary, vals$Metastasis)) + c(-0.01, 0.01)
+
+paired_plot(emt_site, "EMT score (singscore)", ylims_emt)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r}
+ggplot(meta, aes(x = EMT, y = Stemness)) +
+  geom_smooth(method = "lm", formula = y ~ x, colour = "black", se = FALSE, linewidth = 0.5) +
+  geom_point(aes(colour = site_group, shape = tissue), size = 2.5, alpha = 0.85) +
+  scale_colour_brewer(palette = "Set1") +
+  labs(x = "EMT score (singscore)", y = "Stemness score (singscore)",
+       colour = "Site", shape = "Tissue") +
+  theme_bw()
+```
+
+```{r}
+stem_all  <- make_pairs(meta, "Stemness", "all")
+stem_bin  <- make_pairs(meta, "Stemness", "bin")
+stem_site <- make_pairs(meta, "Stemness", "site")
+
+vals       <- bind_rows(stem_all, stem_bin, stem_site)
+ylims_stem <- range(c(vals$Primary, vals$Metastasis)) + c(-0.01, 0.01)
+
+count(stem_bin, group)
+test_paired(stem_bin)
+
+count(stem_site, group)
+test_paired(stem_site)
+
+paired_plot(stem_bin,  "Stemness score (singscore)", ylims_stem)
+paired_plot(stem_site, "Stemness score (singscore)", ylims_stem) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r}
+stem_diff <- stem_bin %>% mutate(diff = Metastasis - Primary)   # each patient's change
+
+stem_diff %>% group_by(group) %>% summarise(n = n(), median_diff = median(diff))
+
+wilcox.test(diff ~ group, data = stem_diff)    # do the two groups' changes differ?
+```
+
+\
