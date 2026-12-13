@@ -86,10 +86,10 @@ build_metadata <- function(sample_ids, site_table,
     ungroup() %>%
     # mutate and case_when() to create n_mets_bin. A patient with 0 metastases 
     # gets NA, which is fine because the bin is only ever used on metastasis 
-    # samples.
-    mutate(n_mets_bin = case_when(
+    # samples. NOTE: change this code for increased binning!
+    mutate(n_mets_bin = factor(case_when(
         n_mets == 1 ~ "1 metastasis",
-        n_mets >= 2 ~ "2+ metastases"), 
+        n_mets >= 2 ~ "2+ metastases"), levels = c("1 metastasis", "2+ metastases")), 
       short_barcode = str_extract(sample_id,
                                      "^AUR-[A-Z0-9]+-(TTP|TTM)\\d+")) %>%
     left_join(site_table, by = "short_barcode") %>%
