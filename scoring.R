@@ -17,7 +17,7 @@
 # ------------------------------------------------------------------------------
 
 
-#' Score every sample against every gene signature.
+#' @description Score every sample against every gene signature.
 #'
 #' @param expr Numeric matrix, genes (rows) x samples (columns), row names = gene
 #'   symbols, column names = sample IDs.
