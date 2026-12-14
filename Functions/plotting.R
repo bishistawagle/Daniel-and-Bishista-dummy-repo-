@@ -1,6 +1,5 @@
 # R/plotting.R
-# ------------------------------------------------------------------------------
-# The two figure types the project needs. Both functions RETURN a ggplot.
+# The figures the project needs. Both functions RETURN a ggplot.
 #
 # Assumes: library(tidyverse) has been loaded.
 # ------------------------------------------------------------------------------
@@ -221,5 +220,26 @@ sensitivity_plot <- function(sensitivity) {
     labs(x = "Gene-detection cutoff (fraction of samples)",
          y = "Median change (metastasis - primary)",
          colour = "Signature") +
+    theme_bw()
+}
+
+#' @description Plot the observed change against the change for random gene sets.
+#' The histogram is the spread of median changes for random, expression-matched
+#' gene sets; the vertical line is the change for the real signature. A line far
+#' outside the histogram indicates the change is specific to the signature.
+#'
+#' @param null_result Output of run_null_gene_sets() (a list with `null` and
+#'   `observed`).
+#'
+#' @return A ggplot object with one panel per signature.
+
+null_plot <- function(null_result) {
+  ggplot(null_result$null, aes(x = median_diff)) +
+    geom_histogram(bins = 30, fill = "grey75", colour = "white") +
+    geom_vline(data = null_result$observed, aes(xintercept = median_diff),
+               colour = "#D7191C", linewidth = 1) +
+    facet_wrap(~ signature, scales = "free", nrow = 1) +
+    labs(x = "Median change (metastasis - primary)", y = "Random gene sets",
+         title = "Real signature (red line) vs. random gene sets (gray)") +
     theme_bw()
 }
