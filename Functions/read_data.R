@@ -13,6 +13,7 @@
 #' upper-quartile-normalized (UQN) expression values for one sample.
 #'
 #' @param path Path to the expression file (.txt, or compressed .gz).
+#' 
 #' @return Numeric matrix: genes (rows) x samples (columns), with gene symbols as
 #'   row names and sample IDs as column names.
 
@@ -60,6 +61,7 @@ read_expression <- function(path) {
 #'   c(symbol_in_file = "symbol_in_matrix"). Needed because sometimes the 
 #'   signature files use newer gene symbols than the expression matrix or vice versa
 #'   (e.g. in our dataset CCN2 is called CTGF in the matrix).
+#'   
 #' @return Named list: one character vector of unique gene symbols per signature.
 
 load_gene_sets <- function(files, rename_map = NULL) {
@@ -71,13 +73,22 @@ load_gene_sets <- function(files, rename_map = NULL) {
     genes <- genes[genes != ""]                     
     
     if (!is.null(rename_map)) {
-      needs_rename <- genes %in% names(rename_map)
-      genes[needs_rename] <- unname(rename_map[genes[needs_rename]])
+      replacement  <- unname(rename_map[genes]) 
+      # keeps only genes that have replacement, whose current name not found
+      # in expression matrix and whose replacement name IS found in expression matrix
+      needs_rename <- !is.na(replacement) &
+        !genes %in% available_genes &               
+        replacement %in% available_genes
+      
+      if (any(needs_rename)) {
+        message("Renamed gene symbols: ",
+                paste(genes[needs_rename], "->", replacement[needs_rename], collapse = ", "))
+        genes[needs_rename] <- replacement[needs_rename]
+      }
     }
     unique(genes)
   })
 }
-
 
 #' @description Read the site of each tumor sample from the AURORA supplementary 
 #' Excel file. Supplementary Table 2 of the AURORA paper lists every sample with its
@@ -86,7 +97,9 @@ load_gene_sets <- function(files, rename_map = NULL) {
 #' column names, so if the layout changes, only this function needs editing.
 #'
 #' @param path Path to the supplementary .xlsx file.
+#' 
 #' @param sheet Name of the sheet that holds the AURORA samples.
+#' 
 #' @param site_column Which column to use for site, e.g. "Anatomic Site Groups"
 #'   (fewer, broader categories) or "Anatomic Site Simplified" (more categories).
 #' @return Tibble with columns short_barcode (e.g. "AUR-AFEA-TTM4") and site.
@@ -111,7 +124,7 @@ read_site_table <- function(path, sheet = "2.AURORA study",
     # exact repeated rows are harmless
     distinct()                                          
   
-  # If the same barcode still appears twice, it has two different sites: stop.
+  # If the same barcode still appears twice, it has two different sites so stop
   if (anyDuplicated(lookup$short_barcode) > 0) {
     stop("Some barcodes appear more than once with different sites.")
   }
