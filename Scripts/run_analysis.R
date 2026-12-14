@@ -49,7 +49,8 @@ config <- list(
   sensitivity_fracs = c(0.5, 0.7, 0.9),         # cutoffs tried in the sensitivity analysis
   min_pairs         = 6,                        # test a group only if it has >= 6 patients
   groupings         = c("all", "bin", "site"),  # which splits of the metastases to plot
-  scatter_drop_sites = "Others"                 # sites left out of the by-site scatterplot
+  exclude_sites = "Others",                     # sites left out of the by-site scatterplot and site test
+  n_random_sets     = 500                       # random gene sets for the null comparison (0 = skip)
 )
 
 # Stop if an input file is missing or ambiguous.
@@ -146,21 +147,27 @@ if (length(group_differences) > 0) {
 
 # ---- 4. EMT vs. stemness: change-vs-change scatterplots -----------------------
 
-# Each point = a patient's change in both scores (metastasis minus primary).
+# (a) Raw scores, one point per sample, colored by patient and by site.
+ggsave("results/figures/scatter_by_patient.png",
+       scatter_plot(scores, "patient"), width = 6.5, height = 5.5, dpi = 300)
+
+ggsave("results/figures/scatter_by_site.png",
+       scatter_plot(scores, "site_group", drop_sites = config$exclude_sites),
+       width = 7.5, height = 5.5, dpi = 300)
+
+# (b) Change from primary to metastasis.
+
 ggsave("results/figures/change_scatter_all.png",
        change_scatter(scores, "all"), width = 7, height = 6, dpi = 300)
 
 ggsave("results/figures/change_scatter_by_site.png",
-       change_scatter(scores, "site", drop_sites = config$scatter_drop_sites),
+       change_scatter(scores, "site", drop_sites = config$exclude_sites),
        width = 7.5, height = 6, dpi = 300)
 
-# The correlation between the two raw scores across all samples (descriptive:
-# several samples come from the same patient, so they are not fully independent).
-correlation <- cor.test(scores$EMT, scores$Stemness, method = "spearman", exact = FALSE)
-save_results_table(tibble(n_samples    = nrow(scores),
-                          spearman_rho = unname(correlation$estimate),
-                          p_value      = correlation$p.value),
-                   title = "EMT vs. stemness score, all tumor samples",
+# Do the two programs move together? The correlation is computed four ways: in all
+# samples, in primaries, in metastases, and between patients' changes.
+save_results_table(correlate_programs(scores),
+                   title = "Correlation between the EMT and stemness scores",
                    path  = "results/tables/emt_stemness_correlation.html")
 
 
@@ -177,6 +184,33 @@ ggsave("results/figures/sensitivity_detect_frac.png", sensitivity_plot(sensitivi
        width = 6.5, height = 4.5, dpi = 300)
 print(sensitivity)
 
+
+# ---- 6. Is the change larger than for random gene sets? ----------------------
+
+# Random gene sets of the same size and average expression show how much a score
+# can shift for reasons unrelated to the signature
+if (config$n_random_sets > 0) {
+  null_result <- run_null_gene_sets(expr, gene_sets, meta,
+                                    n_random = config$n_random_sets,
+                                    min_detect_frac = config$min_detect_frac)
+  save_results_table(null_result$summary,
+                     title = "Observed change vs. random gene sets",
+                     path  = "results/tables/random_gene_sets.html")
+  ggsave("results/figures/random_gene_sets.png", null_plot(null_result),
+         width = 9, height = 4, dpi = 300)
+}
+
+
+# ---- 7. Does the change differ between sites? ---------------------------------
+
+site_heterogeneity <- bind_rows(lapply(names(gene_sets), function(sig_name) {
+  make_pairs(scores, sig_name, "site") %>%
+    test_site_heterogeneity(drop_sites = config$exclude_sites) %>%
+    mutate(signature = sig_name, .before = 1)
+}))
+save_results_table(site_heterogeneity,
+                   title = "Is the primary-to-metastasis change the same at every site?",
+                   path  = "results/tables/site_heterogeneity.html")
 
 
 message("Done. See the results folder.")
