@@ -21,8 +21,8 @@
 
 library(tidyverse)
 
-# Define every function in R/ (this only defines them; nothing runs yet).
-for (f in list.files("R", pattern = "\\.R$", full.names = TRUE)) source(f)
+# source all functions
+for (f in list.files("Function", pattern = "\\.R$", full.names = TRUE)) source(f)
 
 #folder holding the input files (relative to the project root)
 data_dir <- "data"  
