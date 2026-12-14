@@ -39,14 +39,26 @@ save_results_table <- function(tbl, title, path) {
               median_diff_1 = "Median change, group 1",
               median_diff_2 = "Median change, group 2",
               n_samples = "Samples", 
-              spearman_rho = "Spearman rho")
+              spearman_rho = "Spearman rho",
+              n = "n", 
+              comparison = "Comparison",
+              n_observations = "Observations",
+              n_sites = "Sites",
+              chi_sq = "Chi-squared", 
+              df = "df",
+              observed_median_diff = "Observed median change",
+              null_mean = "Random sets, mean", 
+              null_sd = "Random sets, SD",
+              empirical_p = "Empirical p",
+              n_random = "Random sets")
+
 
   gt_tbl <- gt::gt(tbl) %>%
     gt::tab_header(title = title) %>%
     gt::cols_label(.list = as.list(labels[names(labels) %in% names(tbl)]))
 
   # p-values: "<0.001", two significant digits, or "not tested" when skipped.
-  p_cols <- intersect(c("p_value", "p_adj"), names(tbl))
+  p_cols <- intersect(c("p_value", "p_adj","empirical_p"), names(tbl))
   if (length(p_cols) > 0) {
     gt_tbl <- gt::fmt(gt_tbl, columns = all_of(p_cols),
                       fns = function(x) ifelse(is.na(x), "not tested",
@@ -56,7 +68,8 @@ save_results_table <- function(tbl, title, path) {
 
   # score differences and correlations: 3 decimals.
   num_cols <- intersect(c("median_diff", "median_diff_1", "median_diff_2",
-                          "spearman_rho"), names(tbl))
+                          "spearman_rho", "chi_sq", "observed_median_diff",
+                          "null_mean", "null_sd"), names(tbl))
   if (length(num_cols) > 0) {
     gt_tbl <- gt::fmt_number(gt_tbl, columns = all_of(num_cols), decimals = 3)
   }
@@ -66,8 +79,7 @@ save_results_table <- function(tbl, title, path) {
 }
 
 
-#' @description Describe the cohort: which patients have which samples (a "Table 1").
-#'
+#' @description Describe the cohort: which patients have which samples
 #' Counts patients (not samples) by what RNA-seq data they have, and by how many
 #' metastases were sampled. This shows readers how many patients each analysis can
 #' actually use.
