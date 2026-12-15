@@ -22,7 +22,7 @@
 library(tidyverse)
 
 # source all functions
-for (f in list.files("Function", pattern = "\\.R$", full.names = TRUE)) source(f)
+for (f in list.files("Functions", pattern = "\\.R$", full.names = TRUE)) source(f)
 
 #folder holding the input files (relative to the project root)
 data_dir <- "data"  
